@@ -8,7 +8,7 @@ repository = "https://github.com/sweengineeringlabs/mloptim"
 description = "Optimizers and LR schedulers for neural network training — Adam, AdamW, SGD, gradient clipping"
 keywords = ["machine-learning", "optimizer", "adam", "sgd", "gradient"]
 categories = ["science", "mathematics"]
-rust-version = "1.93"
+rust-version = "1.100.0"
 
 [lib]
 path = "src/lib.rs"

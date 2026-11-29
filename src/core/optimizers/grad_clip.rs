@@ -1,9 +1,9 @@
 use mlautograd::{Tensor, tape};
 
-pub(crate) struct GradClipper;
+pub struct GradClipper;
 
 impl GradClipper {
-    pub(crate) fn clip_grad_norm(params: &[&Tensor], max_norm: f32) -> f32 {
+    pub fn clip_grad_norm(params: &[&Tensor], max_norm: f32) -> f32 {
         let mut total_norm_sq: f64 = 0.0;
         let mut grads: Vec<Option<Tensor>> = Vec::with_capacity(params.len());
 
@@ -32,7 +32,7 @@ impl GradClipper {
         total_norm
     }
 
-    pub(crate) fn clip_grad_value(params: &[&Tensor], clip_value: f32) {
+    pub fn clip_grad_value(params: &[&Tensor], clip_value: f32) {
         let clip_value = clip_value.abs();
 
         for param in params {
