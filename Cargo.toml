@@ -14,7 +14,7 @@ rust-version = "1.100.0"
 path = "src/lib.rs"
 
 [dependencies]
-mlautograd = { path = "../mlautograd" }
+mlautograd = { git = "https://github.com/sweengineeringlabs/mlautograd", tag = "v0.2.1" }
 
 [dev-dependencies]
 approx = "0.5"
