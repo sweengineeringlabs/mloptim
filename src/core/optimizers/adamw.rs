@@ -15,9 +15,9 @@ pub struct AdamW {
     /// Global step counter (incremented once per `step()` call).
     t: u64,
     /// First moment estimates (mean of gradients).
-    m: HashMap<TensorId, Tensor>,
+    m: HashMap<TensorId, Vec<f32>>,
     /// Second moment estimates (mean of squared gradients).
-    v: HashMap<TensorId, Tensor>,
+    v: HashMap<TensorId, Vec<f32>>,
 }
 
 impl AdamW {
@@ -55,51 +55,56 @@ impl Optimizer for AdamW {
     fn step(&mut self, params: &mut [&mut Tensor]) -> MlResult<()> {
         self.t += 1;
         let t = self.t;
+        let bias_correction1 = 1.0 - self.beta1.powi(t as i32);
+        let bias_correction2 = 1.0 - self.beta2.powi(t as i32);
+        let one_minus_b1 = 1.0 - self.beta1;
+        let one_minus_b2 = 1.0 - self.beta2;
+        let decay_factor = 1.0 - self.learning_rate * self.weight_decay;
 
         for param in params.iter_mut() {
             if let Some(grad) = tape::grad(param) {
                 let param_id = param.id();
                 let param_shape = param.shape().to_vec();
+                let numel = param.numel();
 
-                // Decoupled weight decay: param -= lr * weight_decay * param
-                if self.weight_decay > 0.0 {
-                    let decay = param.mul_scalar_raw(self.learning_rate * self.weight_decay);
-                    let decayed_param = param.sub_raw(&decay)?;
-                    param.update_data_from(&decayed_param);
+                let m_buf = self
+                    .m
+                    .entry(param_id)
+                    .or_insert_with(|| vec![0.0f32; numel]);
+                let v_buf = self
+                    .v
+                    .entry(param_id)
+                    .or_insert_with(|| vec![0.0f32; numel]);
+
+                let mut w_buf = param.to_vec();
+                let grad_owned;
+                let g_slice: &[f32] = match grad.data() {
+                    Ok(s) if s.len() == numel => s,
+                    _ => {
+                        grad_owned = grad.to_vec();
+                        &grad_owned
+                    }
+                };
+
+                for i in 0..numel {
+                    let g = g_slice[i];
+                    let m_val = self.beta1 * m_buf[i] + one_minus_b1 * g;
+                    let v_val = self.beta2 * v_buf[i] + one_minus_b2 * g * g;
+                    m_buf[i] = m_val;
+                    v_buf[i] = v_val;
+
+                    let m_hat = m_val / bias_correction1;
+                    let v_hat = v_val / bias_correction2;
+                    let w_decayed = if self.weight_decay > 0.0 {
+                        w_buf[i] * decay_factor
+                    } else {
+                        w_buf[i]
+                    };
+                    w_buf[i] = w_decayed - self.learning_rate * m_hat / (v_hat.sqrt() + self.epsilon);
                 }
 
-                if !self.m.contains_key(&param_id) {
-                    self.m.insert(param_id, Tensor::zeros(param_shape.clone()));
-                }
-                if !self.v.contains_key(&param_id) {
-                    self.v.insert(param_id, Tensor::zeros(param_shape));
-                }
-
-                let m_prev = self.m.get(&param_id).unwrap();
-                let v_prev = self.v.get(&param_id).unwrap();
-
-                let m_new = m_prev
-                    .mul_scalar_raw(self.beta1)
-                    .add_raw(&grad.mul_scalar_raw(1.0 - self.beta1))?;
-
-                let grad_sq = grad.mul_raw(&grad)?;
-                let v_new = v_prev
-                    .mul_scalar_raw(self.beta2)
-                    .add_raw(&grad_sq.mul_scalar_raw(1.0 - self.beta2))?;
-
-                let bias_correction1 = 1.0 - self.beta1.powi(t as i32);
-                let m_hat = m_new.div_scalar_raw(bias_correction1);
-
-                let bias_correction2 = 1.0 - self.beta2.powi(t as i32);
-                let v_hat = v_new.div_scalar_raw(bias_correction2);
-
-                let denom = v_hat.sqrt_raw().add_scalar_raw(self.epsilon);
-                let update = m_hat.div_raw(&denom)?.mul_scalar_raw(self.learning_rate);
-                let new_param = param.sub_raw(&update)?;
-                param.update_data_from(&new_param);
-
-                self.m.insert(param_id, m_new);
-                self.v.insert(param_id, v_new);
+                let updated = Tensor::from_vec(w_buf, param_shape)?;
+                param.update_data_from(&updated);
             }
         }
 
